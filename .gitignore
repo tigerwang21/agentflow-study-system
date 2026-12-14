@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Next.js build & static export
+.next/
+**/out/
+pwa/.next/
+pwa/out/
+*.tsbuildinfo
+next-env.d.ts
+pwa/next-env.d.ts
+
+# Local env files
+.env
+.env.*
+!.env.local.example
+!pwa/.env.local.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# macOS
+.DS_Store
