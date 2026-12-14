@@ -2,8 +2,9 @@
 
 Scans an Obsidian Inbox folder on Google Drive for new or modified learning
 materials (.md, .txt, .pdf, .epub, .mp4), analyses them with Gemini using
-structured Pydantic output, and populates the `_StudyApp` folder on Drive
-for the AgentFlow mobile PWA.
+structured Pydantic output (including Mermaid diagrams, quantitative charts,
+mental models, and interactive execution walkthroughs), and populates the
+`_StudyApp` folder on Drive for the AgentFlow mobile PWA.
 """
 
 from __future__ import annotations
@@ -13,10 +14,9 @@ import json
 import os
 import re
 import time
-import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Optional
 
 from bs4 import BeautifulSoup
 import ebooklib
@@ -96,10 +96,74 @@ DEFAULT_CURRICULUM = {
 # ---------------------------------------------------------------------------
 
 
+class IntuitionBlock(BaseModel):
+    analogy: str = Field(
+        description="Concrete real-world physical or systems analogy that makes the concept click immediately."
+    )
+    howItWorks: str = Field(
+        description="One crisp sentence explaining the underlying engineering mechanism."
+    )
+    failureMode: str = Field(
+        description="Concrete production failure mode when this pattern is omitted or misconfigured."
+    )
+
+
+class ChartBarItem(BaseModel):
+    label: str = Field(description="Strategy or configuration being compared.")
+    value: float = Field(description="Numeric metric value for bar length.")
+    unit: str = Field(description="Short unit suffix such as '%', 'k tok', or 'ms'.")
+    highlight: bool = Field(
+        default=False, description="True for the recommended architectural approach."
+    )
+    note: str = Field(
+        description="One-sentence engineering takeaway shown when the learner taps this bar."
+    )
+
+
+class ConceptChartBlock(BaseModel):
+    title: str = Field(description="Quantitative trade-off or benchmark chart title.")
+    subtitle: str = Field(description="Brief context on what is being compared.")
+    metricLabel: str = Field(description="Short metric category label, e.g. 'Context efficiency'.")
+    maxValue: float = Field(description="Upper bound of the chart axis.")
+    items: list[ChartBarItem] = Field(
+        min_length=3,
+        max_length=4,
+        description="Three to four comparative bars contrasting naive vs recommended approaches.",
+    )
+
+
+class WalkthroughStepItem(BaseModel):
+    stage: str = Field(description="Short step heading, e.g. 'Turn 1 — Schema validation'.")
+    actor: str = Field(description="Component acting at this step, e.g. 'Planner' or 'Compactor'.")
+    badge: str = Field(description="Short status badge, e.g. '16k tok' or '200 OK'.")
+    detail: str = Field(description="Clear explanation of what happens at this step.")
+    payload: Optional[str] = Field(
+        default=None,
+        description="Optional compact JSON or state snippet illustrating the data flowing at this step.",
+    )
+    loadPct: int = Field(
+        ge=0,
+        le=100,
+        description="Illustrative context or budget utilisation percentage (0-100) at this step.",
+    )
+
+
+class WalkthroughBlock(BaseModel):
+    title: str = Field(description="Title of the interactive step-by-step execution trace.")
+    loadLabel: str = Field(
+        description="Label for the percentage gauge, e.g. 'Active context window load'."
+    )
+    steps: list[WalkthroughStepItem] = Field(
+        min_length=3,
+        max_length=5,
+        description="Ordered execution trace steps the learner can step through interactively.",
+    )
+
+
 class QuizItem(BaseModel):
     question: str = Field(description="Clear, self-contained question testing a key concept.")
     options: list[str] = Field(
-        description="Four concise multiple-choice options (first or any can be correct; specify answer)."
+        description="Four concise multiple-choice options."
     )
     answer: str = Field(description="Exact text of the correct option.")
     explanation: str = Field(description="Brief explanation of why this answer is correct.")
@@ -115,12 +179,27 @@ class LessonAnalysis(BaseModel):
         description="Best matching curriculum module from mod-1 to mod-6."
     )
     title: str = Field(description="Concise, descriptive title for the concept card.")
+    intuition: IntuitionBlock = Field(
+        description="Mental model analogy, core mechanism, and production failure mode."
+    )
     summary: str = Field(
-        description="Two to three paragraphs summarising the core engineering ideas in British English."
+        description="Two clear paragraphs summarising the core engineering ideas in British English."
+    )
+    mermaid_diagram: str = Field(
+        description=(
+            "Valid Mermaid diagram (flowchart TD, flowchart LR, or sequenceDiagram) without "
+            "markdown code fences. Always wrap node labels in double quotes, e.g. A[\"Step label\"]."
+        )
+    )
+    chart: ConceptChartBlock = Field(
+        description="Quantitative comparison chart illustrating the architectural trade-off."
+    )
+    walkthrough: WalkthroughBlock = Field(
+        description="Interactive step-by-step execution trace showing the concept in action."
     )
     key_takeaways: list[str] = Field(
         min_length=3,
-        max_length=7,
+        max_length=6,
         description="Actionable architectural takeaways for agent builders.",
     )
     wikilinks: list[str] = Field(
@@ -255,14 +334,16 @@ def analyse_source(
     """Send a source file to Gemini and return a validated LessonAnalysis."""
     ext = file_path.suffix.lower()
     prompt = (
-        "You are an expert AI systems architect curating a practical curriculum on "
+        "You are an expert AI systems architect curating a visual, interactive curriculum on "
         "Agent Development (modules mod-1 through mod-6: Foundations & Agent Loops; "
         "Tool Use & Function Calling; Memory, Context & RAG; Multi-Agent Orchestration; "
         "Evaluation, Safety & Guardrails; Production Operations & UX). "
-        "Analyse the provided material, score its relevance to Agent Development (1-5), "
-        "assign the best module_id, write a British English summary, extract key takeaways "
-        "and Obsidian wikilinks, write a clear spoken narration script for audio playback, "
-        "and create spaced-repetition quiz questions."
+        "Analyse the provided material in British English: score relevance (1-5), assign module_id, "
+        "build a concrete mental-model intuition block, generate a clean Mermaid architecture or "
+        "sequence diagram (quote node labels, no code fences), construct a quantitative trade-off "
+        "comparison chart, design a 3-5 step interactive execution walkthrough, extract key "
+        "takeaways and Obsidian wikilinks, write a natural audio narration script, and create "
+        "spaced-repetition quiz questions."
     )
 
     uploaded_file = None
@@ -317,6 +398,13 @@ def generate_audio_narration(script: str, output_path: Path) -> bool:
         return False
 
 
+def sanitise_mermaid_code(raw: str) -> str:
+    """Strip accidental markdown fences and quote labels containing parentheses."""
+    cleaned = re.sub(r"^```(?:mermaid)?\s*|\s*```$", "", raw.strip(), flags=re.MULTILINE)
+    cleaned = re.sub(r'\[([^\]"\n]*\([^\]"\n]*\)[^\]"\n]*)\]', r'["\1"]', cleaned)
+    return cleaned.strip()
+
+
 def write_lesson_markdown(
     analysis: LessonAnalysis,
     slug: str,
@@ -324,11 +412,16 @@ def write_lesson_markdown(
     lessons_dir: Path,
     has_audio: bool,
 ) -> Path:
-    """Write a Markdown concept card with YAML frontmatter and Obsidian wikilinks."""
+    """Write a visual Markdown concept card with diagram, chart, simulator, and wikilinks."""
     now_iso = datetime.now(timezone.utc).isoformat()
     formatted_links = [f"[[{link.strip('[]')}]]" for link in analysis.wikilinks]
     takeaways_md = "\n".join(f"- {item}" for item in analysis.key_takeaways)
     links_md = " ".join(formatted_links) if formatted_links else "None"
+
+    intuition_json = json.dumps(analysis.intuition.model_dump(), indent=2)
+    mermaid_clean = sanitise_mermaid_code(analysis.mermaid_diagram)
+    chart_json = json.dumps(analysis.chart.model_dump(), indent=2)
+    walkthrough_json = json.dumps(analysis.walkthrough.model_dump(exclude_none=True), indent=2)
 
     frontmatter_lines = [
         "---",
@@ -345,7 +438,11 @@ def write_lesson_markdown(
 
     body = (
         f"\n# {analysis.title}\n\n"
+        f"```intuition\n{intuition_json}\n```\n\n"
         f"{analysis.summary}\n\n"
+        f"```mermaid\n{mermaid_clean}\n```\n\n"
+        f"```chart\n{chart_json}\n```\n\n"
+        f"```walkthrough\n{walkthrough_json}\n```\n\n"
         f"## Key takeaways\n\n"
         f"{takeaways_md}\n\n"
         f"## Connected concepts\n\n"

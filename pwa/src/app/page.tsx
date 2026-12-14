@@ -342,6 +342,7 @@ export default function HomePage() {
           <TodayTab
             studyState={studyState}
             lessons={lessons}
+            quizBank={quizBank}
             dueQuizCount={dueCount}
             mediaCount={mediaTracks.length}
             onOpenLesson={setOpenLesson}
@@ -379,11 +380,13 @@ export default function HomePage() {
 
       <LessonReaderModal
         lesson={openLesson}
+        allLessons={lessons}
         isCompleted={
           openLesson ? studyState.completed_lessons.includes(openLesson.slug) : false
         }
         onClose={() => setOpenLesson(null)}
         onComplete={handleCompleteLesson}
+        onSelectLesson={setOpenLesson}
         onOpenAudio={() => {
           setOpenLesson(null);
           setActiveTab('media');

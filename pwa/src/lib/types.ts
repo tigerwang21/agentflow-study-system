@@ -12,6 +12,44 @@ export interface Curriculum {
   modules: CurriculumModule[];
 }
 
+export interface ConceptChartItem {
+  label: string;
+  value: number;
+  unit?: string;
+  highlight?: boolean;
+  note: string;
+}
+
+export interface ConceptChartSpec {
+  title: string;
+  subtitle?: string;
+  metricLabel: string;
+  maxValue?: number;
+  items: ConceptChartItem[];
+}
+
+export interface WalkthroughStep {
+  stage: string;
+  actor: string;
+  badge: string;
+  detail: string;
+  payload?: string;
+  loadPct?: number;
+}
+
+export interface WalkthroughSpec {
+  title: string;
+  subtitle?: string;
+  loadLabel?: string;
+  steps: WalkthroughStep[];
+}
+
+export interface IntuitionSpec {
+  analogy: string;
+  howItWorks: string;
+  failureMode: string;
+}
+
 export interface Lesson {
   slug: string;
   title: string;

@@ -51,17 +51,115 @@ export const DEMO_LESSONS: Lesson[] = [
     sourceFile: 'react-patterns.md',
     createdAt: '2026-12-10T08:00:00Z',
     audioFile: 'mod-1-react-termination-budgets.mp3',
-    wikilinks: ['ReAct Loop', 'Step Budget', 'State Machine'],
+    wikilinks: ['ReAct Loop', 'Function Calling', 'Context Window'],
     bodyMarkdown: `# ReAct Loops & Termination Budgets
 
-An agent differs from a single-shot prompt because it executes a **bounded loop** of observation, reasoning, and action. Without explicit termination rules, an agent encountering an ambiguous error can spin indefinitely, burning tokens and wall-clock time.
+\`\`\`intuition
+{
+  "analogy": "Think of a thermostat with a circuit breaker: the agent keeps sampling temperature and adjusting output until the target is met, whilst the breaker cuts power if a stuck relay loops endlessly.",
+  "howItWorks": "Each iteration runs Reason -> Act -> Observe against an explicit step counter, token ceiling, and duplicate-action detector before allowing another turn.",
+  "failureMode": "An ambiguous 500 or empty search result causes the model to retry the exact same tool call 40 times, exhausting quota and hanging the user session."
+}
+\`\`\`
 
-Production agent loops enforce three complementary boundaries: a maximum step count, a cumulative token or cost ceiling, and a loop-detection heuristic that spots repeated identical tool calls.
+An agent differs from a single-shot prompt because it executes a **bounded loop** of observation, reasoning, and action. Without explicit termination rules, an agent encountering an ambiguous error can spin indefinitely.
+
+\`\`\`mermaid
+flowchart TD
+  U["User Goal"] --> G{"Budget & Loop Guard"}
+  G -->|"Within budget"| R["Reason (Plan next step)"]
+  G -->|"Ceiling hit"| F["Graceful Fallback Summary"]
+  R --> D{"Task solved?"}
+  D -->|"Yes"| A["Final Answer"]
+  D -->|"Need tool"| T["Execute Tool"]
+  T --> O["Observe Structured Output"]
+  O --> G
+\`\`\`
+
+Production agent loops enforce complementary boundaries: a maximum step count, a cumulative token or cost ceiling, and a loop-detection hash that spots repeated identical tool calls.
+
+\`\`\`chart
+{
+  "title": "P99 Token Spend per Task by Loop Guardrail",
+  "subtitle": "Simulated across 500 production tasks including 8% flaky tool calls",
+  "metricLabel": "Tail cost comparison",
+  "maxValue": 140,
+  "items": [
+    {
+      "label": "Unbounded ReAct loop",
+      "value": 128,
+      "unit": "k tok",
+      "note": "Flaky tools trigger runaway retry spirals that dominate tail cost and latency."
+    },
+    {
+      "label": "max_steps=12 ceiling only",
+      "value": 46,
+      "unit": "k tok",
+      "note": "Caps worst-case spend, though the agent still wastes up to 12 turns repeating identical calls."
+    },
+    {
+      "label": "max_steps=12 + duplicate-call breaker",
+      "value": 19,
+      "unit": "k tok",
+      "highlight": true,
+      "note": "Halts repeated identical tool invocations after 2 attempts and pivots or summarises cleanly."
+    }
+  ]
+}
+\`\`\`
+
+\`\`\`walkthrough
+{
+  "title": "Step through a guarded ReAct loop handling a tool failure",
+  "loadLabel": "Step budget consumed (max 6)",
+  "steps": [
+    {
+      "stage": "Turn 1 — Plan & first tool call",
+      "actor": "Planner",
+      "badge": "step 1/6",
+      "detail": "The model inspects the user question and emits a typed search_docs call.",
+      "payload": "{\\"tool\\": \\"search_docs\\", \\"args\\": {\\"query\\": \\"rate limit policy\\"}}",
+      "loadPct": 17
+    },
+    {
+      "stage": "Turn 2 — Transient upstream timeout",
+      "actor": "Tool Runner",
+      "badge": "HTTP 503",
+      "detail": "The tool wrapper catches the 503 timeout and returns a structured retryable error instead of crashing.",
+      "payload": "{\\"ok\\": false, \\"retryable\\": true, \\"error\\": \\"Upstream timeout after 3000ms\\"}",
+      "loadPct": 33
+    },
+    {
+      "stage": "Turn 3 — Duplicate-call detector arms",
+      "actor": "Loop Guard",
+      "badge": "hash match #2",
+      "detail": "The agent retries once after backoff. The guard hashes (tool + canonical args) and marks attempt 2 of 2.",
+      "payload": "call_hash=9f31c2 (attempt 2/2 allowed)",
+      "loadPct": 50
+    },
+    {
+      "stage": "Turn 4 — Breaker trips & pivots strategy",
+      "actor": "Loop Guard",
+      "badge": "circuit open",
+      "detail": "When attempt 2 also times out, the guard blocks a third identical call and instructs the model to use cached fallback docs.",
+      "payload": "{\\"guard\\": \\"DUPLICATE_BLOCKED\\", \\"hint\\": \\"Use read_cached_policy instead\\"}",
+      "loadPct": 67
+    },
+    {
+      "stage": "Turn 5 — Clean synthesis within budget",
+      "actor": "Planner",
+      "badge": "solved",
+      "detail": "The agent reads the cached policy and delivers a grounded answer with provenance note, saving remaining budget.",
+      "loadPct": 83
+    }
+  ]
+}
+\`\`\`
 
 ## Key takeaways
 
 - Pair every ReAct loop with a hard \`max_steps\` guard and a graceful summary fallback when exhausted.
-- Separate transient tool errors (eligible for exponential backoff) from terminal schema or permission errors.
+- Separate transient tool errors (eligible for bounded backoff) from terminal schema or permission errors.
 - Log each turn as an immutable state transition so trajectories can be replayed deterministically.`,
   },
   {
@@ -72,18 +170,103 @@ Production agent loops enforce three complementary boundaries: a maximum step co
     sourceFile: 'tool-design.pdf',
     createdAt: '2026-12-11T08:30:00Z',
     audioFile: null,
-    wikilinks: ['Function Calling', 'JSON Schema', 'Idempotency'],
+    wikilinks: ['Function Calling', 'JSON Schema', 'Compaction'],
     bodyMarkdown: `# Designing Narrow Tool Contracts
 
-Models select tools more reliably when each tool has a single clear responsibility, descriptive parameter names, and constrained enums rather than catch-all option bags.
+\`\`\`intuition
+{
+  "analogy": "A socket wrench set beats an adjustable spanner in the dark: narrow, typed sockets physically prevent rounding off the bolt.",
+  "howItWorks": "Constrain every tool parameter with explicit JSON Schema types, enums, and compact response envelopes so the model rarely guesses flags or drowns in megabyte dumps.",
+  "failureMode": "A catch-all run_query(sql_or_command: string) tool invites malformed syntax, privilege mistakes, and 400 KB raw table dumps that blow the context window."
+}
+\`\`\`
 
-Tool outputs should return compact, structured summaries rather than raw megabyte payloads that crowd out the context window.
+Models select tools far more reliably when each tool has a single clear responsibility, descriptive parameter names, and constrained \`enum\` values rather than catch-all option bags.
+
+\`\`\`mermaid
+sequenceDiagram
+  participant M as Gemini Model
+  participant V as Schema Validator
+  participant S as Sandboxed Tool
+  M->>V: ToolCall (typed JSON args)
+  alt Invalid enum or missing field
+    V-->>M: Actionable validation error
+    M->>V: Self-corrected ToolCall
+  end
+  V->>S: Validated narrow request
+  S-->>M: Compact summary + pagination cursor
+\`\`\`
+
+Tool outputs should return compact, structured summaries rather than raw megabyte payloads that crowd out system instructions.
+
+\`\`\`chart
+{
+  "title": "First-Turn Tool Call Accuracy by Schema Design",
+  "subtitle": "Benchmark across 200 multi-tool selection prompts",
+  "metricLabel": "First-call success (%)",
+  "maxValue": 100,
+  "items": [
+    {
+      "label": "Free-form string command bag",
+      "value": 61,
+      "unit": "%",
+      "note": "High rate of invented flags, wrong date formats, and ambiguous tool selection."
+    },
+    {
+      "label": "Typed fields without enums",
+      "value": 82,
+      "unit": "%",
+      "note": "Eliminates type mismatches, though string status/filter values still drift."
+    },
+    {
+      "label": "Narrow tools + strict enums + error hints",
+      "value": 96,
+      "unit": "%",
+      "highlight": true,
+      "note": "Constrained enums and self-correcting validation hints lift completion above 96%."
+    }
+  ]
+}
+\`\`\`
+
+\`\`\`walkthrough
+{
+  "title": "Inspect how narrow schemas enable one-turn self-correction",
+  "loadLabel": "Context window occupied",
+  "steps": [
+    {
+      "stage": "1. Model proposes tool invocation",
+      "actor": "Model",
+      "badge": "call #1",
+      "detail": "Model calls list_tickets with an unsupported status value 'open_all'.",
+      "payload": "{\\"status\\": \\"open_all\\", \\"limit\\": 10}",
+      "loadPct": 14
+    },
+    {
+      "stage": "2. Validator rejects before hitting backend",
+      "actor": "Schema Gate",
+      "badge": "422 enum",
+      "detail": "Pydantic / JSON Schema catches the invalid enum in 0.2ms and returns allowed values.",
+      "payload": "{\\"error\\": \\"status must be one of: ['open', 'blocked', 'closed']\\"}",
+      "loadPct": 16
+    },
+    {
+      "stage": "3. Model self-corrects & receives compact projection",
+      "actor": "Tool",
+      "badge": "200 OK",
+      "detail": "Model retries with status='open' and receives only the 4 needed fields per row instead of 60 raw database columns.",
+      "payload": "{\\"count\\": 2, \\"items\\": [{\\"id\\": \\"T-41\\", \\"title\\": \\"OAuth origin\\"}], \\"next_cursor\\": null}",
+      "loadPct": 19
+    }
+  ]
+}
+\`\`\`
 
 ## Key takeaways
 
 - Prefer explicit typed fields and \`enum\` constraints over free-form string flags.
-- Return actionable error messages to the model so it can self-correct on the next turn.
-- Mark mutating tools as idempotent or gate them behind an explicit confirmation step.`,
+- Return actionable validation errors to the model so it can self-correct on the next turn.
+- Mark mutating tools as idempotent or gate them behind an explicit human confirmation step.`,
   },
   {
     slug: 'mod-3-context-compaction',
@@ -93,17 +276,94 @@ Tool outputs should return compact, structured summaries rather than raw megabyt
     sourceFile: 'memory-architecture.md',
     createdAt: '2026-12-12T09:15:00Z',
     audioFile: null,
-    wikilinks: ['Context Window', 'Compaction', 'Episodic Memory'],
+    wikilinks: ['Context Window', 'Compaction', 'Supervisor Pattern'],
     bodyMarkdown: `# Context Compaction & Episodic Memory
+
+\`\`\`intuition
+{
+  "analogy": "An architect keeps only the current floor plan on the drafting table whilst filing completed site surveys in indexed cabinets.",
+  "howItWorks": "Separate ephemeral turn history from durable state checkpoints, compacting verbose tool logs into verified facts as soon as each subtask finishes.",
+  "failureMode": "Appending raw file reads and stack traces across 25 turns buries system rules in the middle of a 200k prompt ('lost in the middle') and spikes latency."
+}
+\`\`\`
 
 Long-horizon agents accumulate tool outputs, intermediate plans, and file snippets that eventually degrade attention and hit context limits.
 
-Effective systems distinguish working memory (the active prompt) from durable memory (external files or vector stores) and compact older turns into concise state checkpoints.
+\`\`\`mermaid
+flowchart LR
+  T["Raw Tool Output (45 KB)"] --> E["Fact Extractor"]
+  E --> W["Working Prompt (2 KB Checkpoint)"]
+  E --> D[("Durable Artefact Store")]
+  D -->|"Selective retrieval"| W
+\`\`\`
+
+Effective systems distinguish working memory (the active prompt) from durable memory (structured state files or vector stores) and compact older turns into concise checkpoints.
+
+\`\`\`chart
+{
+  "title": "Instruction Adherence at Turn 25 by Memory Strategy",
+  "subtitle": "Multi-file refactoring task with 180 KB cumulative tool reads",
+  "metricLabel": "Constraint recall (%)",
+  "maxValue": 100,
+  "items": [
+    {
+      "label": "Append-only raw transcript",
+      "value": 58,
+      "unit": "%",
+      "note": "Early user constraints drift out of focus under 180 KB of raw logs and diffs."
+    },
+    {
+      "label": "FIFO sliding window truncation",
+      "value": 71,
+      "unit": "%",
+      "note": "Keeps prompt small, but silently drops key architectural decisions made in turns 1-5."
+    },
+    {
+      "label": "Structured state checkpointing + pruning",
+      "value": 94,
+      "unit": "%",
+      "highlight": true,
+      "note": "Preserves pinned goals and verified facts whilst pruning raw tool payloads after use."
+    }
+  ]
+}
+\`\`\`
+
+\`\`\`walkthrough
+{
+  "title": "Watch context load before and after checkpoint compaction",
+  "loadLabel": "Active context window load",
+  "steps": [
+    {
+      "stage": "Turns 1-6 — Exploration accumulates raw logs",
+      "actor": "Worker",
+      "badge": "84k / 100k tok",
+      "detail": "Reading six source files and two test logs pushes active prompt utilisation to 84%.",
+      "loadPct": 84
+    },
+    {
+      "stage": "Turn 7 — Compaction trigger fires at 80% watermark",
+      "actor": "Compactor",
+      "badge": "checkpointing",
+      "detail": "Summarises verified file paths, root cause, and remaining TODOs into a validated state object.",
+      "payload": "{\\"root_cause\\": \\"Stale SW cache\\", \\"verified_files\\": [\\"public/sw.js\\"], \\"next\\": \\"Switch to network-first\\"}",
+      "loadPct": 45
+    },
+    {
+      "stage": "Turn 8 — Resumed execution with clean headroom",
+      "actor": "Worker",
+      "badge": "16k / 100k tok",
+      "detail": "Raw logs are archived to disk transcript; active prompt drops to 16% with sharp attention on remaining edits.",
+      "loadPct": 16
+    }
+  ]
+}
+\`\`\`
 
 ## Key takeaways
 
 - Compact verbose tool outputs immediately after extracting the needed facts.
-- Store durable decisions in structured artefacts rather than relying on conversation history.
+- Store durable decisions in structured artefacts rather than relying on raw conversation history.
 - Retrieve episodic memories selectively by task relevance rather than injecting everything.`,
   },
   {
@@ -114,18 +374,94 @@ Effective systems distinguish working memory (the active prompt) from durable me
     sourceFile: 'multi-agent-patterns.md',
     createdAt: '2026-12-13T07:45:00Z',
     audioFile: null,
-    wikilinks: ['Supervisor Pattern', 'Subagents', 'Context Isolation'],
+    wikilinks: ['Supervisor Pattern', 'ReAct Loop', 'Compaction'],
     bodyMarkdown: `# Supervisor Hierarchies & Clean Handoffs
 
-Delegating subtasks to specialised subagents keeps each worker's context focused and prevents unrelated tool schemas from competing for attention.
+\`\`\`intuition
+{
+  "analogy": "A principal architect briefs a structural engineer with exact load requirements and receives a signed calculation sheet — not three days of scratchpad sketches.",
+  "howItWorks": "A coordinator delegates scoped tasks to isolated subagents with dedicated tools, then verifies their returned artefacts before synthesising the user reply.",
+  "failureMode": "Forwarding the entire parent chat history into every subagent leaks unrelated context, multiplies token spend, and causes workers to overwrite each other's files."
+}
+\`\`\`
 
-A clean handoff specifies the exact objective, allowed scope, and expected output format, whilst keeping the coordinator responsible for synthesis and user communication.
+Delegating subtasks to specialised subagents keeps each worker's context focused and prevents dozens of unrelated tool schemas from competing for attention.
+
+\`\`\`mermaid
+flowchart TD
+  C["Coordinator Agent"] -->|"Scoped brief + read-only tools"| R["Research Subagent"]
+  C -->|"UI walkthrough brief"| B["Browser Subagent"]
+  R -->|"Cited findings JSON"| V{"Coordinator Verification"}
+  B -->|"Host-verified screenshot + facts"| V
+  V --> U["Synthesised User Response"]
+\`\`\`
+
+\`\`\`chart
+{
+  "title": "Total Token Cost on Parallel 3-Module Audit",
+  "subtitle": "Single monolithic agent (45 tools) vs Coordinator + 3 scoped subagents",
+  "metricLabel": "Cumulative tokens (k)",
+  "maxValue": 220,
+  "items": [
+    {
+      "label": "Monolithic agent (all 45 tools in every turn)",
+      "value": 195,
+      "unit": "k tok",
+      "note": "Every turn pays the tax of 45 tool schemas plus cross-module noise in one growing prompt."
+    },
+    {
+      "label": "Subagents receiving full parent transcript",
+      "value": 142,
+      "unit": "k tok",
+      "note": "Parallelises wall-clock time, but duplicates parent history three times."
+    },
+    {
+      "label": "Coordinator + narrow briefs & verified handoffs",
+      "value": 68,
+      "unit": "k tok",
+      "highlight": true,
+      "note": "Each subagent carries only 4 relevant tools and a 300-token brief, cutting cost by 65%."
+    }
+  ]
+}
+\`\`\`
+
+\`\`\`walkthrough
+{
+  "title": "Trace a verified coordinator -> subagent handoff",
+  "loadLabel": "Coordinator context load",
+  "steps": [
+    {
+      "stage": "1. Coordinator decomposes & writes scoped brief",
+      "actor": "Coordinator",
+      "badge": "dispatch",
+      "detail": "Defines explicit objective, allowed workspace scope, and completion criteria without dumping unrelated history.",
+      "payload": "{\\"role\\": \\"PWA Verifier\\", \\"goal\\": \\"Verify 4 tabs on localhost:3000\\", \\"output\\": \\"Status + screenshot\\"}",
+      "loadPct": 20
+    },
+    {
+      "stage": "2. Subagent executes 15 noisy UI steps in isolation",
+      "actor": "Subagent",
+      "badge": "isolated sandbox",
+      "detail": "DOM snapshots and intermediate clicks stay inside the subagent's own context window.",
+      "loadPct": 20
+    },
+    {
+      "stage": "3. Coordinator cross-checks host facts & synthesises",
+      "actor": "Coordinator",
+      "badge": "verified",
+      "detail": "Coordinator receives a 400-token summary + host-observed screenshot path, verifies the artefact exists, and reports cleanly.",
+      "loadPct": 24
+    }
+  ]
+}
+\`\`\`
 
 ## Key takeaways
 
 - Use subagents to isolate noisy exploration or parallelisable verification work.
-- Pass concise briefs rather than dumping the entire parent transcript unless full history is needed.
-- Verify subagent claims against artefacts or tool outputs before reporting completion.`,
+- Pass concise briefs rather than dumping the entire parent transcript unless full history is required.
+- Verify subagent claims against artefacts or host facts before reporting completion.`,
   },
 ];
 
@@ -146,7 +482,7 @@ export const DEMO_QUIZ_BANK: QuizQuestion[] = [
     id: 'demo-q1',
     module_id: 'mod-1',
     lesson_slug: 'mod-1-react-termination-budgets',
-    question: 'Why should every production ReAct loop enforce a hard max_steps ceiling?',
+    question: 'Why should every production ReAct loop enforce a hard max_steps ceiling and duplicate-call breaker?',
     options: [
       'To prevent infinite retry loops and runaway token spend on ambiguous failures',
       'Because Gemini models cannot process more than three turns',
@@ -155,7 +491,7 @@ export const DEMO_QUIZ_BANK: QuizQuestion[] = [
     ],
     answer: 'To prevent infinite retry loops and runaway token spend on ambiguous failures',
     explanation:
-      'Without a step and cost ceiling, repeated transient or ambiguous tool errors can cause an agent to spin indefinitely.',
+      'Without a step ceiling and duplicate-action detector, repeated transient or ambiguous tool errors can cause an agent to spin indefinitely.',
   },
   {
     id: 'demo-q2',
@@ -219,13 +555,24 @@ export const DEMO_QUIZ_BANK: QuizQuestion[] = [
   },
 ];
 
+function buildRecentDemoMinutes(): Record<string, number> {
+  const result: Record<string, number> = {};
+  const sample = [12, 16, 0, 15, 18, 15, 8];
+  const now = new Date();
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(now);
+    d.setDate(now.getDate() - (6 - i));
+    const key = d.toISOString().slice(0, 10);
+    if (sample[i] > 0) result[key] = sample[i];
+  }
+  return result;
+}
+
 export const INITIAL_DEMO_STATE: StudyState = {
   completed_lessons: ['mod-1-react-termination-budgets'],
   streak_days: 4,
   last_study_date: new Date().toISOString().slice(0, 10),
-  daily_minutes: {
-    [new Date().toISOString().slice(0, 10)]: 8,
-  },
+  daily_minutes: buildRecentDemoMinutes(),
   srs_cards: {},
   audio_positions: {},
 };
