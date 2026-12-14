@@ -1,9 +1,13 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
+  Brain,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Compass,
   Headphones,
   Lightbulb,
@@ -23,10 +27,14 @@ import { MermaidDiagram } from './MermaidDiagram';
 interface LessonReaderModalProps {
   lesson: Lesson | null;
   allLessons?: Lesson[];
+  completedLessons?: string[];
+  linkedQuizCount?: number;
+  dueQuizCount?: number;
   isCompleted: boolean;
   onClose: () => void;
   onComplete: (lesson: Lesson) => void;
   onSelectLesson?: (lesson: Lesson) => void;
+  onStartLessonQuiz?: (lesson: Lesson) => void;
   onOpenAudio?: (lesson: Lesson) => void;
 }
 
@@ -225,13 +233,25 @@ function MarkdownProse({ markdown }: { markdown: string }) {
 export function LessonReaderModal({
   lesson,
   allLessons = [],
+  completedLessons = [],
+  linkedQuizCount = 0,
+  dueQuizCount = 0,
   isCompleted,
   onClose,
   onComplete,
   onSelectLesson,
+  onStartLessonQuiz,
   onOpenAudio,
 }: LessonReaderModalProps) {
   const [filter, setFilter] = useState<ReaderFilter>('all');
+  const [justCompletedSlug, setJustCompletedSlug] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    setFilter('all');
+    setJustCompletedSlug(null);
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [lesson?.slug]);
 
   const blocks = useMemo(
     () => (lesson ? parseRichBlocks(lesson.bodyMarkdown) : []),
@@ -239,6 +259,21 @@ export function LessonReaderModal({
   );
 
   if (!lesson) return null;
+
+  const currentIdx = allLessons.findIndex((l) => l.slug === lesson.slug);
+  const prevLesson = currentIdx > 0 ? allLessons[currentIdx - 1] : null;
+  const nextSeqLesson =
+    currentIdx >= 0 && currentIdx < allLessons.length - 1 ? allLessons[currentIdx + 1] : null;
+
+  // Find next unread card (excluding current lesson)
+  const completedSet = new Set(completedLessons);
+  completedSet.add(lesson.slug);
+  const nextUnreadLesson =
+    allLessons.slice(Math.max(0, currentIdx + 1)).find((l) => !completedSet.has(l.slug)) ??
+    allLessons.find((l) => !completedSet.has(l.slug)) ??
+    null;
+
+  const showNextStepPanel = justCompletedSlug === lesson.slug;
 
   const hasVisuals = blocks.some(
     (b) => b.kind === 'mermaid' || b.kind === 'chart' || b.kind === 'intuition'
@@ -269,26 +304,58 @@ export function LessonReaderModal({
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-ink/98 backdrop-blur-md">
       <header className="border-b border-white/10 bg-surface px-4 pb-3 pt-safe">
-        <div className="flex items-center justify-between">
-          <div className="min-w-0 pr-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 pr-2">
             <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-accent">
               <span>{lesson.moduleId}</span>
+              {allLessons.length > 1 && currentIdx >= 0 && (
+                <>
+                  <span>•</span>
+                  <span>
+                    Card {currentIdx + 1} of {allLessons.length}
+                  </span>
+                </>
+              )}
               <span>•</span>
               <span>Relevance {lesson.relevanceScore}/5</span>
             </div>
             <p className="truncate text-sm font-semibold text-white">{lesson.title}</p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close reader"
-            className="rounded-xl bg-white/5 p-2 text-slate-300 hover:bg-white/10 hover:text-white"
-          >
-            <X className="h-5 w-5" />
-          </button>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onSelectLesson && allLessons.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  disabled={!prevLesson}
+                  aria-label="Previous concept card"
+                  onClick={() => prevLesson && onSelectLesson(prevLesson)}
+                  className="rounded-xl bg-white/5 p-2 text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-30"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!nextSeqLesson}
+                  aria-label="Next concept card"
+                  onClick={() => nextSeqLesson && onSelectLesson(nextSeqLesson)}
+                  className="rounded-xl bg-white/5 p-2 text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-30"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close reader"
+              className="rounded-xl bg-white/5 p-2 text-slate-300 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
-        {/* Mode switcher when rich visual blocks exist */}
         {(hasVisuals || hasSimulator) && (
           <div className="mt-2.5 grid grid-cols-4 gap-1.5 rounded-xl bg-ink/70 p-1">
             {(
@@ -316,7 +383,7 @@ export function LessonReaderModal({
         )}
       </header>
 
-      <main className="mx-auto w-full max-w-lg flex-1 overflow-y-auto px-5 py-4">
+      <main ref={scrollRef} className="mx-auto w-full max-w-lg flex-1 overflow-y-auto px-5 py-4">
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-400">
           <span className="rounded-full border border-white/10 bg-card px-2.5 py-1">
             Source: {lesson.sourceFile}
@@ -329,6 +396,16 @@ export function LessonReaderModal({
             >
               <Headphones className="h-3.5 w-3.5" />
               Listen
+            </button>
+          )}
+          {linkedQuizCount > 0 && onStartLessonQuiz && (
+            <button
+              type="button"
+              onClick={() => onStartLessonQuiz(lesson)}
+              className="inline-flex items-center gap-1.5 rounded-full bg-amber/15 px-3 py-1 font-medium text-amber"
+            >
+              <Brain className="h-3.5 w-3.5" />
+              Quiz ({linkedQuizCount})
             </button>
           )}
         </div>
@@ -371,10 +448,7 @@ export function LessonReaderModal({
                     <button
                       key={link}
                       type="button"
-                      onClick={() => {
-                        setFilter('all');
-                        onSelectLesson(target);
-                      }}
+                      onClick={() => onSelectLesson(target)}
                       className="rounded-lg border border-mint/40 bg-mint/15 px-2.5 py-1 text-xs font-semibold text-mint hover:bg-mint/25"
                     >
                       [[{link}]] →
@@ -397,18 +471,98 @@ export function LessonReaderModal({
 
       <footer className="border-t border-white/10 bg-surface px-4 pt-3 pb-safe">
         <div className="mx-auto max-w-lg">
-          <button
-            type="button"
-            onClick={() => onComplete(lesson)}
-            className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-semibold transition-colors ${
-              isCompleted
-                ? 'border border-mint/40 bg-mint/20 text-mint'
-                : 'bg-accent text-ink hover:bg-sky-300'
-            }`}
-          >
-            <CheckCircle2 className="h-4 w-4" />
-            {isCompleted ? 'Completed (Log +5 min)' : 'Mark Complete (+5 min)'}
-          </button>
+          {showNextStepPanel ? (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-mint">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Card completed (+5 min logged) — choose next step
+                </span>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="text-slate-400 hover:text-white"
+                >
+                  Done
+                </button>
+              </div>
+
+              <div className="grid gap-2">
+                {linkedQuizCount > 0 && onStartLessonQuiz && (
+                  <button
+                    type="button"
+                    onClick={() => onStartLessonQuiz(lesson)}
+                    className="flex w-full items-center justify-between rounded-2xl bg-amber px-4 py-3 text-left text-xs font-bold text-ink hover:bg-amber/90"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Brain className="h-4 w-4" />
+                      Test recall on this card ({linkedQuizCount} quiz questions)
+                    </span>
+                    <ArrowRight className="h-4 w-4 shrink-0" />
+                  </button>
+                )}
+
+                {nextUnreadLesson && onSelectLesson ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectLesson(nextUnreadLesson)}
+                    className="flex w-full items-center justify-between rounded-2xl bg-accent px-4 py-3 text-left text-xs font-bold text-ink hover:bg-sky-300"
+                  >
+                    <span className="truncate pr-2">
+                      Next card ({nextUnreadLesson.moduleId}): {nextUnreadLesson.title}
+                    </span>
+                    <ArrowRight className="h-4 w-4 shrink-0" />
+                  </button>
+                ) : dueQuizCount > 0 && onStartLessonQuiz ? (
+                  <button
+                    type="button"
+                    onClick={() => onStartLessonQuiz(lesson)}
+                    className="flex w-full items-center justify-between rounded-2xl bg-accent px-4 py-3 text-left text-xs font-bold text-ink hover:bg-sky-300"
+                  >
+                    <span>Review {dueQuizCount} due spaced-repetition cards</span>
+                    <ArrowRight className="h-4 w-4 shrink-0" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/5 py-2.5 text-xs font-semibold text-white hover:bg-white/10"
+                  >
+                    All current cards completed — Back to Today
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onComplete(lesson);
+                  setJustCompletedSlug(lesson.slug);
+                }}
+                className={`flex flex-1 items-center justify-center gap-2 rounded-2xl py-3.5 text-sm font-semibold transition-colors ${
+                  isCompleted
+                    ? 'border border-mint/40 bg-mint/20 text-mint'
+                    : 'bg-accent text-ink hover:bg-sky-300'
+                }`}
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                {isCompleted ? 'Completed — Next Step' : 'Mark Complete (+5 min)'}
+              </button>
+
+              {nextUnreadLesson && onSelectLesson && (
+                <button
+                  type="button"
+                  onClick={() => onSelectLesson(nextUnreadLesson)}
+                  className="inline-flex items-center gap-1 rounded-2xl border border-white/15 bg-white/5 px-3.5 py-3.5 text-xs font-semibold text-slate-200 hover:bg-white/10"
+                >
+                  <span>Next</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </footer>
     </div>

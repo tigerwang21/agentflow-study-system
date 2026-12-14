@@ -1,9 +1,12 @@
 'use client';
 
 import {
+  ArrowRight,
   BarChart3,
   BookOpen,
   Brain,
+  CheckCircle2,
+  Compass,
   Cpu,
   Flame,
   GitBranch,
@@ -56,7 +59,6 @@ export function TodayTab({
   const todayMinutes = studyState.daily_minutes[todayKey] ?? 0;
   const progressPct = Math.min(100, Math.round((todayMinutes / DAILY_GOAL_MINUTES) * 100));
 
-  // SVG radial gauge geometry
   const radius = 34;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference - (progressPct / 100) * circumference;
@@ -64,7 +66,6 @@ export function TodayTab({
   const weekDays = getLast7Days(studyState.daily_minutes);
   const maxWeekMinutes = Math.max(DAILY_GOAL_MINUTES, ...weekDays.map((d) => d.minutes));
 
-  // SRS Mastery distribution
   let unseenCount = 0;
   let learningCount = 0;
   let matureCount = 0;
@@ -80,12 +81,16 @@ export function TodayTab({
   }
   const totalQuiz = Math.max(1, quizBank.length);
 
-  const nextLesson =
-    lessons.find((l) => !studyState.completed_lessons.includes(l.slug)) ?? lessons[0] ?? null;
+  // Separate unread lessons from completed lessons so we never loop endlessly on lessons[0]
+  const unreadLessons = lessons.filter(
+    (l) => !studyState.completed_lessons.includes(l.slug)
+  );
+  const nextUnread = unreadLessons[0] ?? null;
+  const upcomingQueue = unreadLessons.slice(1, 4);
 
-  const hasDiagram = nextLesson?.bodyMarkdown.includes('```mermaid') ?? false;
-  const hasChart = nextLesson?.bodyMarkdown.includes('```chart') ?? false;
-  const hasSim = nextLesson?.bodyMarkdown.includes('```walkthrough') ?? false;
+  const hasDiagram = nextUnread?.bodyMarkdown.includes('```mermaid') ?? false;
+  const hasChart = nextUnread?.bodyMarkdown.includes('```chart') ?? false;
+  const hasSim = nextUnread?.bodyMarkdown.includes('```walkthrough') ?? false;
 
   return (
     <div className="space-y-4 px-4 pb-28 pt-2">
@@ -143,7 +148,6 @@ export function TodayTab({
           </div>
         </div>
 
-        {/* 7-day study bar chart */}
         <div className="mt-4 border-t border-white/10 pt-3.5">
           <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
             <span>7-day study activity (min)</span>
@@ -183,6 +187,147 @@ export function TodayTab({
           </div>
         </div>
       </section>
+
+      {/* Step 1 / Next Action Card (never repeats an already-completed card!) */}
+      {nextUnread ? (
+        <section className="rounded-3xl border border-white/10 bg-card p-5">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span className="font-semibold uppercase tracking-wider text-mint">
+              Next concept card ({lessons.length - unreadLessons.length + 1} of {lessons.length})
+            </span>
+            <span className="font-semibold text-accent">{nextUnread.moduleId}</span>
+          </div>
+          <h3 className="mt-2 text-lg font-bold text-white">{nextUnread.title}</h3>
+          <p className="mt-1 text-xs text-slate-400">
+            Source: {nextUnread.sourceFile} • Relevance {nextUnread.relevanceScore}/5
+          </p>
+
+          {(hasDiagram || hasChart || hasSim) && (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {hasDiagram && (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
+                  <GitBranch className="h-3 w-3" />
+                  Diagram
+                </span>
+              )}
+              {hasChart && (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-mint/10 px-2 py-0.5 text-[11px] font-medium text-mint">
+                  <BarChart3 className="h-3 w-3" />
+                  Chart
+                </span>
+              )}
+              {hasSim && (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-amber/10 px-2 py-0.5 text-[11px] font-medium text-amber">
+                  <Cpu className="h-3 w-3" />
+                  Simulator
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="mt-4 flex gap-2.5">
+            <button
+              type="button"
+              onClick={() => onOpenLesson(nextUnread)}
+              className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-accent py-3 text-sm font-semibold text-ink hover:bg-sky-300"
+            >
+              <BookOpen className="h-4 w-4" />
+              Explore Visual Card
+            </button>
+            {nextUnread.audioFile && (
+              <button
+                type="button"
+                onClick={() => onNavigate('media')}
+                className="flex items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-white/5 px-4 py-3 text-sm font-semibold text-white hover:bg-white/10"
+              >
+                <Play className="h-4 w-4" />
+                Audio
+              </button>
+            )}
+          </div>
+
+          {/* Upcoming runway queue so user sees upcoming cards immediately */}
+          {upcomingQueue.length > 0 && (
+            <div className="mt-4 border-t border-white/10 pt-3">
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Up next in your study queue
+              </p>
+              <div className="space-y-1.5">
+                {upcomingQueue.map((item) => (
+                  <button
+                    key={item.slug}
+                    type="button"
+                    onClick={() => onOpenLesson(item)}
+                    className="flex w-full items-center justify-between rounded-xl bg-surface/80 px-3 py-2 text-left text-xs text-slate-200 hover:bg-white/10"
+                  >
+                    <span className="truncate pr-2">
+                      <span className="mr-2 font-mono text-[11px] text-accent">
+                        {item.moduleId}
+                      </span>
+                      {item.title}
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      ) : lessons.length > 0 ? (
+        <section className="rounded-3xl border border-mint/30 bg-card p-5">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-mint">
+            <CheckCircle2 className="h-4 w-4" />
+            <span>All {lessons.length} concept cards completed</span>
+          </div>
+          <h3 className="mt-1.5 text-lg font-bold text-white">
+            {dueQuizCount > 0
+              ? `Next step: lock in recall with ${dueQuizCount} due quiz cards`
+              : 'Next step: reinforce via recall drill or commute audio'}
+          </h3>
+          <p className="mt-1 text-xs leading-relaxed text-slate-300">
+            You have finished reading every currently ingested card. Complete your daily loop with active recall below, or drop new notes/PDFs into <code className="rounded bg-white/10 px-1 py-0.5 text-accent">00_Inbox/Agent_Dev</code> for the 07:00 ingestion run.
+          </p>
+
+          <div className="mt-4 grid gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigate('quiz')}
+              className="flex w-full items-center justify-between rounded-2xl bg-amber px-4 py-3 text-xs font-bold text-ink hover:bg-amber/90"
+            >
+              <span className="flex items-center gap-2">
+                <Brain className="h-4 w-4" />
+                {dueQuizCount > 0
+                  ? `Review ${dueQuizCount} due SRS quiz cards`
+                  : `Run spaced-repetition practice drill (${quizBank.length} cards)`}
+              </span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onNavigate('path')}
+                className="flex items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-white/5 py-2.5 text-xs font-semibold text-white hover:bg-white/10"
+              >
+                <Compass className="h-3.5 w-3.5 text-accent" />
+                System Map ({lessons.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('media')}
+                className="flex items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-white/5 py-2.5 text-xs font-semibold text-white hover:bg-white/10"
+              >
+                <Headphones className="h-3.5 w-3.5 text-accent" />
+                Audio ({mediaCount})
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <section className="rounded-3xl border border-white/10 bg-card p-5 text-center text-sm text-slate-400">
+          No lessons loaded yet. Connect Google Drive or try Demo Mode.
+        </section>
+      )}
 
       {/* SRS Retention Breakdown + Quick Navigation */}
       <section className="rounded-3xl border border-white/10 bg-card p-4">
@@ -257,70 +402,6 @@ export function TodayTab({
           </button>
         </div>
       </section>
-
-      {/* Next recommended lesson with visual indicators */}
-      {nextLesson ? (
-        <section className="rounded-3xl border border-white/10 bg-card p-5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <span className="font-semibold uppercase tracking-wider text-mint">
-              Recommended next
-            </span>
-            <span>{nextLesson.moduleId}</span>
-          </div>
-          <h3 className="mt-2 text-lg font-bold text-white">{nextLesson.title}</h3>
-          <p className="mt-1 text-xs text-slate-400">
-            Source: {nextLesson.sourceFile} • Relevance {nextLesson.relevanceScore}/5
-          </p>
-
-          {(hasDiagram || hasChart || hasSim) && (
-            <div className="mt-2.5 flex flex-wrap gap-1.5">
-              {hasDiagram && (
-                <span className="inline-flex items-center gap-1 rounded-lg bg-accent/10 px-2 py-0.5 text-[11px] font-medium text-accent">
-                  <GitBranch className="h-3 w-3" />
-                  Diagram
-                </span>
-              )}
-              {hasChart && (
-                <span className="inline-flex items-center gap-1 rounded-lg bg-mint/10 px-2 py-0.5 text-[11px] font-medium text-mint">
-                  <BarChart3 className="h-3 w-3" />
-                  Chart
-                </span>
-              )}
-              {hasSim && (
-                <span className="inline-flex items-center gap-1 rounded-lg bg-amber/10 px-2 py-0.5 text-[11px] font-medium text-amber">
-                  <Cpu className="h-3 w-3" />
-                  Simulator
-                </span>
-              )}
-            </div>
-          )}
-
-          <div className="mt-4 flex gap-2.5">
-            <button
-              type="button"
-              onClick={() => onOpenLesson(nextLesson)}
-              className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-accent py-3 text-sm font-semibold text-ink hover:bg-sky-300"
-            >
-              <BookOpen className="h-4 w-4" />
-              Explore Visual Card
-            </button>
-            {nextLesson.audioFile && (
-              <button
-                type="button"
-                onClick={() => onNavigate('media')}
-                className="flex items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-white/5 px-4 py-3 text-sm font-semibold text-white hover:bg-white/10"
-              >
-                <Play className="h-4 w-4" />
-                Audio
-              </button>
-            )}
-          </div>
-        </section>
-      ) : (
-        <section className="rounded-3xl border border-white/10 bg-card p-5 text-center text-sm text-slate-400">
-          No lessons loaded yet. Connect Google Drive or try Demo Mode.
-        </section>
-      )}
     </div>
   );
 }

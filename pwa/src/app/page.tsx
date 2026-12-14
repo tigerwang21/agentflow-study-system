@@ -60,6 +60,7 @@ export default function HomePage() {
   const [quizBank, setQuizBank] = useState<QuizQuestion[]>(DEMO_QUIZ_BANK);
   const [studyState, setStudyState] = useState<StudyState>(INITIAL_DEMO_STATE);
   const [openLesson, setOpenLesson] = useState<Lesson | null>(null);
+  const [focusedQuizLesson, setFocusedQuizLesson] = useState<Lesson | null>(null);
 
   // Register offline service worker in production; clear stale SW caches in development
   useEffect(() => {
@@ -250,7 +251,6 @@ export default function HomePage() {
       },
     };
     persistStudyState(nextState);
-    setOpenLesson(null);
   };
 
   const handleRateQuestion = (questionId: string, rating: SRSRating) => {
@@ -284,6 +284,11 @@ export default function HomePage() {
   };
 
   const dueCount = getDueQuestions(quizBank, studyState).length;
+  const nextUnreadLesson =
+    lessons.find((l) => !studyState.completed_lessons.includes(l.slug)) ?? null;
+  const openLessonQuizCount = openLesson
+    ? quizBank.filter((q) => q.lesson_slug === openLesson.slug).length
+    : 0;
 
   return (
     <div className="mx-auto min-h-screen max-w-lg bg-ink">
@@ -371,6 +376,10 @@ export default function HomePage() {
           <QuizTab
             questions={quizBank}
             studyState={studyState}
+            focusedLesson={focusedQuizLesson}
+            nextUnreadLesson={nextUnreadLesson}
+            onClearFocusedLesson={() => setFocusedQuizLesson(null)}
+            onOpenLesson={setOpenLesson}
             onRateQuestion={handleRateQuestion}
           />
         )}
@@ -381,12 +390,20 @@ export default function HomePage() {
       <LessonReaderModal
         lesson={openLesson}
         allLessons={lessons}
+        completedLessons={studyState.completed_lessons}
+        linkedQuizCount={openLessonQuizCount}
+        dueQuizCount={dueCount}
         isCompleted={
           openLesson ? studyState.completed_lessons.includes(openLesson.slug) : false
         }
         onClose={() => setOpenLesson(null)}
         onComplete={handleCompleteLesson}
         onSelectLesson={setOpenLesson}
+        onStartLessonQuiz={(targetLesson) => {
+          setFocusedQuizLesson(targetLesson);
+          setOpenLesson(null);
+          setActiveTab('quiz');
+        }}
         onOpenAudio={() => {
           setOpenLesson(null);
           setActiveTab('media');

@@ -463,6 +463,201 @@ flowchart TD
 - Pass concise briefs rather than dumping the entire parent transcript unless full history is required.
 - Verify subagent claims against artefacts or host facts before reporting completion.`,
   },
+  {
+    slug: 'mod-5-trajectory-evals-guardrails',
+    title: 'Trajectory Evals & Permission Gates',
+    moduleId: 'mod-5',
+    relevanceScore: 5,
+    sourceFile: 'agent-evals-safety.md',
+    createdAt: '2026-12-13T18:00:00Z',
+    audioFile: null,
+    wikilinks: ['Trajectory Evals', 'Human-in-the-Loop', 'ReAct Loop'],
+    bodyMarkdown: `# Trajectory Evals & Permission Gates
+
+\`\`\`intuition
+{
+  "analogy": "An aviation flight-data recorder grades the pilot on glideslope, checklists, and airspace clearance — not merely whether the aircraft stopped on the tarmac.",
+  "howItWorks": "Score both final task assertions and the intermediate tool trajectory, gating irreversible external mutations behind deterministic policy checks and human approval.",
+  "failureMode": "Evaluating only final answer strings misses an agent that deletes staging files, leaks credentials into a query parameter, or burns 90 tool calls to answer a 2-step lookup."
+}
+\`\`\`
+
+Single-turn string grading cannot verify autonomous tool users. Production evaluation suites replay recorded state fixtures against three layers: deterministic outcome assertions, trajectory efficiency bounds, and zero-bypass safety invariants.
+
+\`\`\`mermaid
+flowchart TD
+  P["Proposed Tool Action"] --> C{"Deterministic Policy Gate"}
+  C -->|"Read-only & in-scope"| E["Execute in Sandbox"]
+  C -->|"Irreversible / External"| H["Human-in-the-Loop Approval"]
+  C -->|"Forbidden path / secret"| B["Hard Block & Audit Log"]
+  H -->|"Approved"| E
+  E --> T["Record Span to Trajectory Eval"]
+\`\`\`
+
+\`\`\`chart
+{
+  "title": "Unsafe Regression Catch Rate Before Deployment",
+  "subtitle": "Tested against 120 seeded failure scenarios across file, git, and API tools",
+  "metricLabel": "Defects caught (%)",
+  "maxValue": 100,
+  "items": [
+    {
+      "label": "Final-output LLM-as-judge only",
+      "value": 44,
+      "unit": "%",
+      "note": "Misses dangerous intermediate tool calls whenever the final prose sounds confident."
+    },
+    {
+      "label": "Deterministic end-state assertions",
+      "value": 73,
+      "unit": "%",
+      "note": "Verifies filesystem/DB outcome, but misses excessive retries and read-scope violations."
+    },
+    {
+      "label": "End-state assertions + trajectory & policy invariants",
+      "value": 97,
+      "unit": "%",
+      "highlight": true,
+      "note": "Catches forbidden tool paths, missing human approval gates, and retry regressions in CI."
+    }
+  ]
+}
+\`\`\`
+
+\`\`\`walkthrough
+{
+  "title": "Step through a policy gate & trajectory assertion check",
+  "loadLabel": "Risk score threshold",
+  "steps": [
+    {
+      "stage": "1. Agent proposes git push to remote",
+      "actor": "Agent",
+      "badge": "mutating call",
+      "detail": "After passing local unit tests, the agent attempts to push main to origin.",
+      "payload": "{\\"tool\\": \\"run_command\\", \\"cmd\\": \\"git push origin main\\"}",
+      "loadPct": 75
+    },
+    {
+      "stage": "2. Policy gate intercepts irreversible action",
+      "actor": "Policy Gate",
+      "badge": "HITL required",
+      "detail": "Rule engine matches external side-effect pattern (git push) and pauses for explicit user confirmation.",
+      "payload": "{\\"decision\\": \\"REQUIRE_APPROVAL\\", \\"reason\\": \\"External remote mutation\\"}",
+      "loadPct": 40
+    },
+    {
+      "stage": "3. Approved execution & trajectory grading",
+      "actor": "Evaluator",
+      "badge": "PASS 3/3",
+      "detail": "User approves; CI trajectory grader verifies tests ran before push and approval occurred before execution.",
+      "loadPct": 15
+    }
+  ]
+}
+\`\`\`
+
+## Key takeaways
+
+- Grade full tool trajectories (order of operations, forbidden actions, and step efficiency) alongside final outputs.
+- Enforce irreversible-action gates (\`git push\`, external messages, deletions) in deterministic code outside the prompt.
+- Turn every production incident into a reproducible fixture in your regression suite.`,
+  },
+  {
+    slug: 'mod-6-production-latency-cost-ops',
+    title: 'Streaming UX, Tiered Routing & Cost Ops',
+    moduleId: 'mod-6',
+    relevanceScore: 5,
+    sourceFile: 'prod-agent-ops.md',
+    createdAt: '2026-12-14T08:00:00Z',
+    audioFile: null,
+    wikilinks: ['Supervisor Pattern', 'Trajectory Evals', 'Compaction'],
+    bodyMarkdown: `# Streaming UX, Tiered Routing & Cost Ops
+
+\`\`\`intuition
+{
+  "analogy": "A hospital triage desk routes routine vitals checks to rapid nurse practitioners whilst reserving specialist surgeons for complex operations.",
+  "howItWorks": "Pair live phase-level progress streaming and prefix prompt caching with tiered model routing so simple classification/browser steps run on fast flash models and deep synthesis runs on frontier reasoning models.",
+  "failureMode": "Running every classification, extraction, and UI click through a heavyweight reasoning model without prompt caching produces 25-second silent spinners and unsustainable unit economics."
+}
+\`\`\`
+
+Production agent UX depends on perceived responsiveness and predictable unit cost. Users tolerate multi-step work when they see high-level phase progress, whilst static system prompts and tool schemas hit prefix caches across turns.
+
+\`\`\`mermaid
+flowchart LR
+  R["Incoming Step"] --> T{"Complexity Router"}
+  T -->|"Classification / UI / Extraction"| F["Flash Model + Prefix Cache"]
+  T -->|"Architecture / Hard Debugging"| P["Frontier Reasoning Model"]
+  F --> S["Live Phase Stream & OpenTelemetry Span"]
+  P --> S
+\`\`\`
+
+\`\`\`chart
+{
+  "title": "Median Cost per 10-Turn Agent Session",
+  "subtitle": " identical coding & research workload across three serving configurations",
+  "metricLabel": "Session cost (USD cents)",
+  "maxValue": 50,
+  "items": [
+    {
+      "label": "Frontier model on every turn (uncached)",
+      "value": 46,
+      "unit": "¢",
+      "note": "Re-bills 25k tokens of static system rules and tool schemas at frontier rates on all 10 turns."
+    },
+    {
+      "label": "Frontier model + stable prefix caching",
+      "value": 21,
+      "unit": "¢",
+      "note": "Keeping system instructions and tool definitions byte-stable unlocks 75-90% cache discounts."
+    },
+    {
+      "label": "Prefix caching + Flash subagent routing",
+      "value": 8,
+      "unit": "¢",
+      "highlight": true,
+      "note": "Delegating high-volume search/UI turns to Flash cuts cost by 82% and halves end-to-end latency."
+    }
+  ]
+}
+\`\`\`
+
+\`\`\`walkthrough
+{
+  "title": "Trace prefix-cached tiered routing across a live user task",
+  "loadLabel": "Latency budget consumed (10s target)",
+  "steps": [
+    {
+      "stage": "1. Byte-stable prefix hits prompt cache",
+      "actor": "Gateway",
+      "badge": "92% cache hit",
+      "detail": "System prompt and tool schemas sit ahead of dynamic timestamps so turns 2-10 reuse cached KV tensors.",
+      "loadPct": 18
+    },
+    {
+      "stage": "2. Coordinator streams live phase focus",
+      "actor": "UX Stream",
+      "badge": "TTFT 380ms",
+      "detail": "User sees high-level phase updates ('Verifying static build') rather than raw internal JSON arguments.",
+      "loadPct": 42
+    },
+    {
+      "stage": "3. Telemetry records cost, cache ratio & trace ID",
+      "actor": "Observability",
+      "badge": "4.2s total",
+      "detail": "OpenTelemetry span logs per-turn input/cached/output tokens, model tier, and tool latency for anomaly alerts.",
+      "loadPct": 55
+    }
+  ]
+}
+\`\`\`
+
+## Key takeaways
+
+- Keep system instructions and tool schemas byte-identical at the start of the prompt (no per-turn timestamps in the prefix) to maximise prompt cache hits.
+- Route high-frequency subagent lookups and UI verification to fast Flash models while keeping complex planning on frontier models.
+- Stream concise, human-readable phase progress and instrument every turn with token, cache-hit, and latency spans.`,
+  },
 ];
 
 export const DEMO_MEDIA_TRACKS: MediaTrack[] = [

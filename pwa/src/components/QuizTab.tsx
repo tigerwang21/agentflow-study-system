@@ -1,13 +1,17 @@
 'use client';
 
-import { useState } from 'react';
-import { CheckCircle2, RotateCcw } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowRight, BookOpen, CheckCircle2, Play, RotateCcw, X } from 'lucide-react';
 import { formatIntervalPreview, getDueQuestions } from '@/lib/srs';
-import type { QuizQuestion, SRSRating, StudyState } from '@/lib/types';
+import type { Lesson, QuizQuestion, SRSRating, StudyState } from '@/lib/types';
 
 interface QuizTabProps {
   questions: QuizQuestion[];
   studyState: StudyState;
+  focusedLesson: Lesson | null;
+  nextUnreadLesson: Lesson | null;
+  onClearFocusedLesson: () => void;
+  onOpenLesson: (lesson: Lesson) => void;
   onRateQuestion: (questionId: string, rating: SRSRating) => void;
 }
 
@@ -18,29 +22,89 @@ const RATINGS: { rating: SRSRating; style: string }[] = [
   { rating: 'Easy', style: 'bg-mint/20 text-mint border-mint/40' },
 ];
 
-export function QuizTab({ questions, studyState, onRateQuestion }: QuizTabProps) {
-  const dueQuestions = getDueQuestions(questions, studyState);
+export function QuizTab({
+  questions,
+  studyState,
+  focusedLesson,
+  nextUnreadLesson,
+  onClearFocusedLesson,
+  onOpenLesson,
+  onRateQuestion,
+}: QuizTabProps) {
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
+  const [cramQueue, setCramQueue] = useState<QuizQuestion[]>([]);
 
-  const current = dueQuestions[0] ?? null;
+  // If user jumped here via "Quiz this card", load that lesson's questions into an immediate drill queue
+  useEffect(() => {
+    if (focusedLesson) {
+      const matching = questions.filter((q) => q.lesson_slug === focusedLesson.slug);
+      setCramQueue(matching);
+      setSelectedOption(null);
+      setRevealed(false);
+    }
+  }, [focusedLesson, questions]);
+
+  const dueQuestions = getDueQuestions(questions, studyState);
+  const activeQueue = cramQueue.length > 0 ? cramQueue : dueQuestions;
+  const current = activeQueue[0] ?? null;
 
   const handleRate = (rating: SRSRating) => {
     if (!current) return;
     onRateQuestion(current.id, rating);
+    if (cramQueue.length > 0) {
+      const remaining = cramQueue.slice(1);
+      setCramQueue(remaining);
+      if (remaining.length === 0 && focusedLesson) {
+        onClearFocusedLesson();
+      }
+    }
     setSelectedOption(null);
     setRevealed(false);
   };
 
   if (!current) {
     return (
-      <div className="px-4 pb-28 pt-6">
+      <div className="space-y-4 px-4 pb-28 pt-6">
         <div className="rounded-3xl border border-mint/30 bg-card p-6 text-center">
           <CheckCircle2 className="mx-auto h-10 w-10 text-mint" />
-          <h2 className="mt-3 text-lg font-bold text-white">All caught up</h2>
-          <p className="mt-1 text-xs text-slate-300">
-            You have reviewed every due card in your spaced-repetition queue ({questions.length} total cards).
+          <h2 className="mt-3 text-lg font-bold text-white">All due cards reviewed</h2>
+          <p className="mt-1 text-xs leading-relaxed text-slate-300">
+            Every due card in your spaced-repetition queue is scheduled ({questions.length} total cards in bank).
           </p>
+
+          <div className="mt-5 grid gap-2.5">
+            {nextUnreadLesson && (
+              <button
+                type="button"
+                onClick={() => onOpenLesson(nextUnreadLesson)}
+                className="flex w-full items-center justify-between rounded-2xl bg-accent px-4 py-3 text-left text-xs font-bold text-ink hover:bg-sky-300"
+              >
+                <span className="flex items-center gap-2 truncate pr-2">
+                  <BookOpen className="h-4 w-4 shrink-0" />
+                  <span className="truncate">
+                    Next unread card: {nextUnreadLesson.title}
+                  </span>
+                </span>
+                <ArrowRight className="h-4 w-4 shrink-0" />
+              </button>
+            )}
+
+            {questions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCramQueue(questions);
+                  setSelectedOption(null);
+                  setRevealed(false);
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/15 bg-white/5 py-3 text-xs font-semibold text-white hover:bg-white/10"
+              >
+                <Play className="h-3.5 w-3.5 text-amber" />
+                Practice recall drill ({questions.length} cards)
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -50,8 +114,31 @@ export function QuizTab({ questions, studyState, onRateQuestion }: QuizTabProps)
 
   return (
     <div className="space-y-4 px-4 pb-28 pt-2">
+      {focusedLesson && cramQueue.length > 0 && (
+        <div className="flex items-center justify-between rounded-2xl border border-amber/30 bg-amber/10 px-3.5 py-2 text-xs text-amber">
+          <span className="truncate pr-2 font-medium">
+            Card quiz: {focusedLesson.title} ({cramQueue.length} left)
+          </span>
+          <button
+            type="button"
+            aria-label="Clear lesson quiz filter"
+            onClick={() => {
+              setCramQueue([]);
+              onClearFocusedLesson();
+            }}
+            className="rounded-lg p-0.5 hover:bg-white/10"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       <div className="flex items-center justify-between px-1 text-xs text-slate-400">
-        <span>{dueQuestions.length} due now</span>
+        <span>
+          {cramQueue.length > 0
+            ? `${cramQueue.length} remaining in drill`
+            : `${dueQuestions.length} due now`}
+        </span>
         <span className="uppercase tracking-wider text-accent">{current.module_id}</span>
       </div>
 

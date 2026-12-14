@@ -250,13 +250,15 @@ export async function fetchAllStudyData(token: string, handles: StudyAppHandles)
       )
     : [];
 
-  const lessons = await Promise.all(
-    lessonFiles.map(async (f) => {
-      const slug = f.name.replace(/\.md$/, '');
-      const text = await downloadTextFile(f.id, token);
-      return parseLessonMarkdown(slug, text, f.id);
-    })
-  );
+  const lessons = (
+    await Promise.all(
+      lessonFiles.map(async (f) => {
+        const slug = f.name.replace(/\.md$/, '');
+        const text = await downloadTextFile(f.id, token);
+        return parseLessonMarkdown(slug, text, f.id);
+      })
+    )
+  ).sort((a, b) => a.moduleId.localeCompare(b.moduleId) || a.slug.localeCompare(b.slug));
 
   const mediaFiles = handles.mediaFolderId
     ? (await listFolderFiles(handles.mediaFolderId, token)).filter(
@@ -285,7 +287,21 @@ export async function fetchAllStudyData(token: string, handles: StudyAppHandles)
   return { curriculum, quizBank, studyState, lessons, mediaTracks };
 }
 
-export async function saveStudyStateToDrive(
+let saveStateChain: Promise<string> = Promise.resolve('');
+
+export function saveStudyStateToDrive(
+  token: string,
+  handles: StudyAppHandles,
+  state: StudyState
+): Promise<string> {
+  const next = saveStateChain
+    .catch(() => '')
+    .then(() => performSaveStudyState(token, handles, state));
+  saveStateChain = next;
+  return next;
+}
+
+async function performSaveStudyState(
   token: string,
   handles: StudyAppHandles,
   state: StudyState
