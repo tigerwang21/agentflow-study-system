@@ -182,7 +182,6 @@ def ensure_study_app_structure() -> dict[str, Path]:
     manifest_path = STUDY_APP_DIR / "manifest.json"
     quiz_bank_path = STUDY_APP_DIR / "quiz_bank.json"
     curriculum_path = STUDY_APP_DIR / "curriculum.json"
-    study_state_path = STUDY_APP_DIR / "study_state.json"
 
     if not manifest_path.exists():
         manifest_path.write_text(json.dumps({"items": {}}, indent=2), encoding="utf-8")
@@ -190,16 +189,6 @@ def ensure_study_app_structure() -> dict[str, Path]:
         quiz_bank_path.write_text(json.dumps({"questions": []}, indent=2), encoding="utf-8")
     if not curriculum_path.exists():
         curriculum_path.write_text(json.dumps(DEFAULT_CURRICULUM, indent=2), encoding="utf-8")
-    if not study_state_path.exists():
-        initial_state = {
-            "completed_lessons": [],
-            "streak_days": 0,
-            "last_study_date": None,
-            "daily_minutes": {},
-            "srs_cards": {},
-            "audio_positions": {},
-        }
-        study_state_path.write_text(json.dumps(initial_state, indent=2), encoding="utf-8")
 
     return {
         "lessons": lessons_dir,
@@ -207,7 +196,6 @@ def ensure_study_app_structure() -> dict[str, Path]:
         "manifest": manifest_path,
         "quiz_bank": quiz_bank_path,
         "curriculum": curriculum_path,
-        "study_state": study_state_path,
     }
 
 
